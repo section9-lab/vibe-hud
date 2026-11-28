@@ -6,17 +6,26 @@ struct AgentActivityRings: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// The rings are a 26pt decoration pinned to the always-visible notch header, so every
+    /// extra frame costs a full SwiftUI view-graph render plus a WindowServer composite.
+    /// 20 fps still reads as smooth rotation for a slow 2.6s spin and cuts render work by 3x.
+    static let animationInterval: TimeInterval = 1.0 / 20
+
     init(summary: AgentActivitySummary, size: CGFloat = 26) {
         self.summary = summary
         self.size = size
+    }
+
+    private var isAnimating: Bool {
+        !reduceMotion && summary.rings.contains(where: \.isActive)
     }
 
     var body: some View {
         ZStack {
             TimelineView(
                 .animation(
-                    minimumInterval: 1 / 60,
-                    paused: reduceMotion || !summary.rings.contains(where: \.isActive)
+                    minimumInterval: Self.animationInterval,
+                    paused: !isAnimating
                 )
             ) { timeline in
                 ZStack {

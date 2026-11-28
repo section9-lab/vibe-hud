@@ -57,8 +57,9 @@ actor SessionStore {
 
     private let codexCompletionFallbackDelay: TimeInterval = 8
 
-    /// Status check interval (3 seconds)
-    private let statusCheckIntervalSeconds: UInt64 = 3
+    /// Status check interval. Hooks push state changes; this poll is only a safety net, so it
+    /// stays coarse to avoid waking the app (and spawning syscalls) every few seconds.
+    private let statusCheckIntervalSeconds: UInt64 = 15
 
     // MARK: - Published State (for UI)
 
@@ -1265,6 +1266,9 @@ actor SessionStore {
         now: Date = Date()
     ) async {
         await recoverCodexSessions(in: codexSessionsDirectory, now: now)
+        // Recovery above is what discovers sessions without hooks; when nothing is tracked
+        // there is no per-session work to do, so skip the rest of the poll.
+        guard !sessions.isEmpty else { return }
         var stateChanged = false
 
         for (sessionId, existingSession) in Array(sessions) {

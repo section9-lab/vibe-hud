@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import CryptoKit
 import os.log
 
 /// Token usage information from a session
@@ -89,6 +90,49 @@ actor ConversationParser {
         var lastClearOffset: UInt64 = 0  // Offset of last /clear command (0 = none or at start)
         var clearPending: Bool = false  // True if a /clear was just detected
         var lastCodexRecordType: String?
+        /// Parsed OpenCode messages keyed by message id, so an update only re-parses what changed.
+        var openCodeCache: [String: OpenCodeParsedMessage] = [:]
+        var openCodeInfo: ConversationInfo?
+        var openCodeFileToken: OpenCodeDatabaseFileToken?
+    }
+
+    /// Change token for a cached OpenCode message: the parsed result is reused while this matches.
+    private struct OpenCodeMessageKey: Equatable {
+        let updatedAtMilliseconds: Int64
+        let partCount: Int
+        let latestPartUpdateMilliseconds: Int64
+
+        func matches(_ manifest: OpenCodeMessageManifest) -> Bool {
+            updatedAtMilliseconds == manifest.updatedAtMilliseconds
+                && partCount == manifest.partCount
+                && latestPartUpdateMilliseconds == manifest.latestPartUpdateMilliseconds
+        }
+    }
+
+    private struct OpenCodeParsedCompletion {
+        let callId: String
+        let result: ToolResult
+        let structured: ToolResultData
+    }
+
+    private struct OpenCodeParsedMessage {
+        let key: OpenCodeMessageKey
+        let contentDigest: Data
+        let message: ChatMessage?
+        let usage: UsageInfo
+        let completions: [OpenCodeParsedCompletion]
+
+        var hasMessage: Bool { message != nil }
+
+        func isEqual(to other: Self) -> Bool {
+            contentDigest == other.contentDigest
+        }
+    }
+
+    private struct OpenCodeParseResult {
+        let info: ConversationInfo
+        let newMessages: [ChatMessage]
+        let hasStateChanges: Bool
     }
 
     /// Parsed tool result data
@@ -121,9 +165,9 @@ actor ConversationParser {
         // SQLite writes can live in the WAL without changing the main file's mtime.
         if OpenCodeSessionDatabase.isDatabase(at: sessionFile) {
             var state = incrementalState[sessionId] ?? IncrementalParseState()
-            let info = parseOpenCodeDatabase(sessionId: sessionId, filePath: sessionFile, state: &state)
+            let result = parseOpenCodeDatabase(sessionId: sessionId, filePath: sessionFile, state: &state)
             incrementalState[sessionId] = state
-            return info
+            return result.info
         }
 
         let fileManager = FileManager.default
@@ -408,17 +452,23 @@ actor ConversationParser {
         }
 
         var state = incrementalState[sessionId] ?? IncrementalParseState()
-        let previousMessages = state.messages
-        let previousCompletedToolIds = state.completedToolIds
-        let previousToolResults = state.toolResults
-        let previousStructuredResults = state.structuredResults
         let newMessages: [ChatMessage]
+        let hasStateChanges: Bool
         if OpenCodeSessionDatabase.isDatabase(at: sessionFile) {
-            let previousIds = Set(state.messages.map(\.id))
-            _ = parseOpenCodeDatabase(sessionId: sessionId, filePath: sessionFile, state: &state)
-            newMessages = state.messages.filter { !previousIds.contains($0.id) }
+            let result = parseOpenCodeDatabase(sessionId: sessionId, filePath: sessionFile, state: &state)
+            newMessages = result.newMessages
+            hasStateChanges = result.hasStateChanges
         } else {
+            let previousMessages = state.messages
+            let previousCompletedToolIds = state.completedToolIds
+            let previousToolResults = state.toolResults
+            let previousStructuredResults = state.structuredResults
             newMessages = parseNewLines(filePath: sessionFile, state: &state)
+            hasStateChanges = previousMessages != state.messages ||
+                previousMessages.map(\.content) != state.messages.map(\.content) ||
+                previousCompletedToolIds != state.completedToolIds ||
+                previousToolResults != state.toolResults ||
+                previousStructuredResults != state.structuredResults
         }
         let clearDetected = state.clearPending
         if clearDetected {
@@ -433,11 +483,7 @@ actor ConversationParser {
             toolResults: state.toolResults,
             structuredResults: state.structuredResults,
             clearDetected: clearDetected,
-            hasStateChanges: previousMessages != state.messages ||
-                previousMessages.map(\.content) != state.messages.map(\.content) ||
-                previousCompletedToolIds != state.completedToolIds ||
-                previousToolResults != state.toolResults ||
-                previousStructuredResults != state.structuredResults
+            hasStateChanges: hasStateChanges
         )
     }
 
@@ -1135,55 +1181,107 @@ actor ConversationParser {
 
     private func parseOpenCodeDatabase(
         sessionId: String, filePath: String, state: inout IncrementalParseState
-    ) -> ConversationInfo {
-        let emptyInfo = ConversationInfo(
-            summary: nil, lastMessage: nil, lastMessageRole: nil, lastToolName: nil,
-            firstUserMessage: nil, lastUserMessageDate: nil
+    ) -> OpenCodeParseResult {
+        let emptyResult = OpenCodeParseResult(
+            info: ConversationInfo(
+                summary: nil, lastMessage: nil, lastMessageRole: nil, lastToolName: nil,
+                firstUserMessage: nil, lastUserMessageDate: nil
+            ),
+            newMessages: [],
+            hasStateChanges: false
         )
         do {
-            guard let snapshot = try OpenCodeSessionDatabase.snapshot(sessionId: sessionId, at: filePath) else {
-                state = IncrementalParseState()
-                return emptyInfo
+            let fileToken = OpenCodeSessionDatabase.fileToken(at: filePath)
+            if fileToken == state.openCodeFileToken, let cachedInfo = state.openCodeInfo {
+                return OpenCodeParseResult(info: cachedInfo, newMessages: [], hasStateChanges: false)
             }
+            guard let manifest = try OpenCodeSessionDatabase.manifest(sessionId: sessionId, at: filePath) else {
+                state = IncrementalParseState()
+                return emptyResult
+            }
+
+            // Drop cached results for messages that no longer exist in the session.
+            let liveIds = Set(manifest.messages.map(\.id))
+            let removedIds = Set(state.openCodeCache.keys).subtracting(liveIds)
+            var cache = state.openCodeCache.filter { liveIds.contains($0.key) }
+
+            // Re-parse only messages whose payload or parts changed, plus the trailing message:
+            // OpenCode streams into the last message and some writers keep timestamps unchanged.
+            var stale = Set<String>()
+            for (index, entry) in manifest.messages.enumerated() {
+                let isTrailing = index == manifest.messages.count - 1
+                if !manifest.tracksUpdates || isTrailing || cache[entry.id]?.key.matches(entry) != true {
+                    stale.insert(entry.id)
+                }
+            }
+
+            var newMessages: [ChatMessage] = []
+            var reparsedChanged = false
+            if !stale.isEmpty {
+                let contents = try OpenCodeSessionDatabase.contents(
+                    sessionId: sessionId, at: filePath, messageIds: Array(stale)
+                )
+                for entry in manifest.messages where stale.contains(entry.id) {
+                    let previous = cache[entry.id]
+                    guard let content = contents[entry.id] else {
+                        if previous != nil { reparsedChanged = true }
+                        cache.removeValue(forKey: entry.id)
+                        continue
+                    }
+                    let parsed = parseOpenCodeMessageContent(
+                        entry, content: content, previous: previous, sessionId: sessionId
+                    )
+                    if parsed.hasMessage, previous?.hasMessage != true, let message = parsed.message {
+                        newMessages.append(message)
+                    }
+                    if let previous {
+                        reparsedChanged = reparsedChanged || !previous.isEqual(to: parsed)
+                    } else {
+                        reparsedChanged = true
+                    }
+                    cache[entry.id] = parsed
+                }
+            }
+
+            // A poll usually only re-reads the trailing streamed message. If its bytes did not
+            // change, reuse the existing aggregates instead of walking the whole history again.
+            if !reparsedChanged, removedIds.isEmpty, let cachedInfo = state.openCodeInfo {
+                state.openCodeCache = cache
+                let info = ConversationInfo(
+                    summary: manifest.title,
+                    lastMessage: cachedInfo.lastMessage,
+                    lastMessageRole: cachedInfo.lastMessageRole,
+                    lastToolName: cachedInfo.lastToolName,
+                    firstUserMessage: cachedInfo.firstUserMessage,
+                    lastUserMessageDate: cachedInfo.lastUserMessageDate,
+                    usage: cachedInfo.usage
+                )
+                state.openCodeInfo = info
+                state.openCodeFileToken = fileToken
+                return OpenCodeParseResult(info: info, newMessages: [], hasStateChanges: false)
+            }
+
+            // Rebuild session-wide aggregates from the cache; this is cheap struct work, no JSON.
             var messages: [ChatMessage] = []
             var completed = Set<String>()
             var results: [String: ToolResult] = [:]
             var structured: [String: ToolResultData] = [:]
             var usage = UsageInfo()
-            for stored in snapshot.messages {
-                guard var json = try JSONSerialization.jsonObject(with: stored.data) as? [String: Any] else { continue }
-                json["id"] = stored.id
-                json["sessionID"] = sessionId
-                if json["time"] == nil { json["time"] = ["created": Double(stored.createdAtMilliseconds)] }
-                let parts = stored.parts.compactMap { data in
-                    (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-                }
-                let blocks = parts.compactMap { parseOpenCodePart($0)?.block }
-                if let message = parseOpenCodeMessage(json, parts: blocks) { messages.append(message) }
-                if let tokens = json["tokens"] as? [String: Any] {
-                    usage.inputTokens += tokens["input"] as? Int ?? 0
-                    usage.outputTokens += tokens["output"] as? Int ?? 0
-                    let cache = tokens["cache"] as? [String: Any]
-                    usage.cacheReadTokens += cache?["read"] as? Int ?? 0
-                    usage.cacheCreationTokens += cache?["write"] as? Int ?? 0
-                }
-                for part in parts where part["type"] as? String == "tool" {
-                    guard let callId = part["callID"] as? String,
-                          let toolState = part["state"] as? [String: Any],
-                          let status = toolState["status"] as? String,
-                          status == "completed" || status == "error" else { continue }
-                    completed.insert(callId)
-                    let output = toolState["output"] as? String
-                    let error = toolState["error"] as? String
-                    results[callId] = ToolResult(
-                        content: output ?? error, stdout: output, stderr: error, isError: status == "error"
-                    )
-                    structured[callId] = .generic(GenericResult(
-                        rawContent: output ?? error,
-                        rawData: toolState["metadata"] as? [String: Any] ?? toolState
-                    ))
+            for entry in manifest.messages {
+                guard let parsed = cache[entry.id] else { continue }
+                if let message = parsed.message { messages.append(message) }
+                usage.inputTokens += parsed.usage.inputTokens
+                usage.outputTokens += parsed.usage.outputTokens
+                usage.cacheReadTokens += parsed.usage.cacheReadTokens
+                usage.cacheCreationTokens += parsed.usage.cacheCreationTokens
+                for completion in parsed.completions {
+                    completed.insert(completion.callId)
+                    results[completion.callId] = completion.result
+                    structured[completion.callId] = completion.structured
                 }
             }
+
+            state.openCodeCache = cache
             state.messages = messages
             state.completedToolIds = completed
             state.toolResults = results
@@ -1193,8 +1291,8 @@ actor ConversationParser {
                 if case .toolUse(let tool) = block { return tool.name }
                 return nil
             }.last
-            return ConversationInfo(
-                summary: snapshot.title,
+            let info = ConversationInfo(
+                summary: manifest.title,
                 lastMessage: Self.truncateMessage(last?.textContent, maxLength: 80),
                 lastMessageRole: last?.role.rawValue,
                 lastToolName: lastTool,
@@ -1202,10 +1300,101 @@ actor ConversationParser {
                 lastUserMessageDate: messages.last(where: { $0.role == .user })?.timestamp,
                 usage: usage
             )
+            state.openCodeInfo = info
+            state.openCodeFileToken = fileToken
+            return OpenCodeParseResult(
+                info: info,
+                newMessages: newMessages,
+                hasStateChanges: reparsedChanged || !removedIds.isEmpty
+            )
         } catch {
             Self.logger.error("Unable to read OpenCode session database: \(error.localizedDescription, privacy: .public)")
-            return emptyInfo
+            return emptyResult
         }
+    }
+
+    /// Parse one stored OpenCode message plus its parts into a cacheable result.
+    private func parseOpenCodeMessageContent(
+        _ entry: OpenCodeMessageManifest,
+        content: OpenCodeStoredContent,
+        previous: OpenCodeParsedMessage?,
+        sessionId: String
+    ) -> OpenCodeParsedMessage {
+        let key = OpenCodeMessageKey(
+            updatedAtMilliseconds: entry.updatedAtMilliseconds,
+            partCount: entry.partCount,
+            latestPartUpdateMilliseconds: entry.latestPartUpdateMilliseconds
+        )
+        let digest = Self.openCodeContentDigest(content)
+        if let previous, previous.contentDigest == digest {
+            return OpenCodeParsedMessage(
+                key: key,
+                contentDigest: digest,
+                message: previous.message,
+                usage: previous.usage,
+                completions: previous.completions
+            )
+        }
+        guard var json = (try? JSONSerialization.jsonObject(with: content.data)) as? [String: Any] else {
+            return OpenCodeParsedMessage(key: key, contentDigest: digest, message: nil, usage: UsageInfo(), completions: [])
+        }
+        json["id"] = entry.id
+        json["sessionID"] = sessionId
+        if json["time"] == nil { json["time"] = ["created": Double(entry.createdAtMilliseconds)] }
+        let parts = content.parts.compactMap { data in
+            (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        }
+        let blocks = parts.compactMap { parseOpenCodePart($0)?.block }
+        let message = parseOpenCodeMessage(json, parts: blocks)
+
+        var usage = UsageInfo()
+        if let tokens = json["tokens"] as? [String: Any] {
+            usage.inputTokens += tokens["input"] as? Int ?? 0
+            usage.outputTokens += tokens["output"] as? Int ?? 0
+            let cache = tokens["cache"] as? [String: Any]
+            usage.cacheReadTokens += cache?["read"] as? Int ?? 0
+            usage.cacheCreationTokens += cache?["write"] as? Int ?? 0
+        }
+
+        var completions: [OpenCodeParsedCompletion] = []
+        for part in parts where part["type"] as? String == "tool" {
+            guard let callId = part["callID"] as? String,
+                  let toolState = part["state"] as? [String: Any],
+                  let status = toolState["status"] as? String,
+                  status == "completed" || status == "error" else { continue }
+            let output = toolState["output"] as? String
+            let error = toolState["error"] as? String
+            completions.append(OpenCodeParsedCompletion(
+                callId: callId,
+                result: ToolResult(
+                    content: output ?? error, stdout: output, stderr: error, isError: status == "error"
+                ),
+                structured: .generic(GenericResult(
+                    rawContent: output ?? error,
+                    rawData: toolState["metadata"] as? [String: Any] ?? toolState
+                ))
+            ))
+        }
+
+        return OpenCodeParsedMessage(
+            key: key,
+            contentDigest: digest,
+            message: message,
+            usage: usage,
+            completions: completions
+        )
+    }
+
+    /// Exact change token for the stored JSON payloads, without retaining the raw bytes in cache.
+    private nonisolated static func openCodeContentDigest(_ content: OpenCodeStoredContent) -> Data {
+        var hasher = SHA256()
+        hasher.update(data: content.data)
+        for part in content.parts {
+            var count = UInt64(part.count).littleEndian
+            withUnsafeBytes(of: &count) { hasher.update(bufferPointer: $0) }
+            hasher.update(data: part)
+        }
+        return Data(hasher.finalize())
     }
 
     private func parseOpenCodeConversationInfo(filePath: String) -> ConversationInfo {
