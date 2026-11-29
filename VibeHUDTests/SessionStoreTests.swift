@@ -1,9 +1,24 @@
+import Combine
 import Foundation
 import Testing
 @testable import vibe_hud
 
 @Suite("Session lifecycle during file sync")
 struct SessionStoreTests {
+    @Test("Publishes only once for an accepted hook event")
+    @MainActor
+    func publishesOncePerHook() async {
+        let sessionId = UUID().uuidString
+        let store = SessionStore()
+        var updateCount = 0
+        let cancellable = store.sessionsPublisher.sink { _ in updateCount += 1 }
+        defer { cancellable.cancel() }
+
+        await store.process(.hookReceived(makeHook(sessionId: sessionId)))
+
+        #expect(updateCount == 2) // Initial value plus one hook update.
+    }
+
     @Test(
         "A file sync cannot overwrite a terminal hook event",
         arguments: ["Stop", "SessionEnd", "StopFailure"], ["claude", "codex", "cursor"]

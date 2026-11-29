@@ -75,6 +75,7 @@ actor ConversationParser {
 
     private struct CachedInfo {
         let modificationDate: Date
+        let size: Int
         let info: ConversationInfo
     }
 
@@ -90,6 +91,7 @@ actor ConversationParser {
         var lastClearOffset: UInt64 = 0  // Offset of last /clear command (0 = none or at start)
         var clearPending: Bool = false  // True if a /clear was just detected
         var lastCodexRecordType: String?
+        var piConversationInfo: ConversationInfo?
         /// Parsed OpenCode messages keyed by message id, so an update only re-parses what changed.
         var openCodeCache: [String: OpenCodeParsedMessage] = [:]
         var openCodeInfo: ConversationInfo?
@@ -173,12 +175,22 @@ actor ConversationParser {
         let fileManager = FileManager.default
         guard fileManager.fileExists(atPath: sessionFile),
               let attrs = try? fileManager.attributesOfItem(atPath: sessionFile),
-              let modDate = attrs[.modificationDate] as? Date else {
+              let modDate = attrs[.modificationDate] as? Date,
+              let fileSize = attrs[.size] as? Int else {
             return ConversationInfo(summary: nil, lastMessage: nil, lastMessageRole: nil, lastToolName: nil, firstUserMessage: nil, lastUserMessageDate: nil)
         }
 
-        if let cached = cache[sessionFile], cached.modificationDate == modDate {
+        if let cached = cache[sessionFile],
+           cached.modificationDate == modDate, cached.size == fileSize {
             return cached.info
+        }
+
+        if isPiTranscript(filePath: sessionFile),
+           let state = incrementalState[sessionId],
+           state.lastFileOffset == UInt64(fileSize),
+           let info = state.piConversationInfo {
+            cache[sessionFile] = CachedInfo(modificationDate: modDate, size: fileSize, info: info)
+            return info
         }
 
         guard let data = fileManager.contents(atPath: sessionFile),
@@ -187,7 +199,7 @@ actor ConversationParser {
         }
 
         let info = parseContent(content, filePath: sessionFile)
-        cache[sessionFile] = CachedInfo(modificationDate: modDate, info: info)
+        cache[sessionFile] = CachedInfo(modificationDate: modDate, size: fileSize, info: info)
 
         return info
     }
@@ -809,8 +821,34 @@ actor ConversationParser {
             state.messages.append(parsed)
         }
 
+        state.piConversationInfo = mergePiConversationInfo(
+            state.piConversationInfo,
+            with: parsePiContent(content)
+        )
         state.lastFileOffset = fileSize
         return newMessages
+    }
+
+    private func mergePiConversationInfo(
+        _ previous: ConversationInfo?,
+        with update: ConversationInfo
+    ) -> ConversationInfo {
+        let hasUpdatedLastMessage = update.lastMessage != nil
+        let previousUsage = previous?.usage ?? UsageInfo()
+        return ConversationInfo(
+            summary: update.summary ?? previous?.summary,
+            lastMessage: hasUpdatedLastMessage ? update.lastMessage : previous?.lastMessage,
+            lastMessageRole: hasUpdatedLastMessage ? update.lastMessageRole : previous?.lastMessageRole,
+            lastToolName: hasUpdatedLastMessage ? update.lastToolName : previous?.lastToolName,
+            firstUserMessage: previous?.firstUserMessage ?? update.firstUserMessage,
+            lastUserMessageDate: update.lastUserMessageDate ?? previous?.lastUserMessageDate,
+            usage: UsageInfo(
+                inputTokens: previousUsage.inputTokens + update.usage.inputTokens,
+                outputTokens: previousUsage.outputTokens + update.usage.outputTokens,
+                cacheReadTokens: previousUsage.cacheReadTokens + update.usage.cacheReadTokens,
+                cacheCreationTokens: previousUsage.cacheCreationTokens + update.usage.cacheCreationTokens
+            )
+        )
     }
 
     private func parsePiMessage(

@@ -46,6 +46,47 @@ struct PiConversationTests {
         #expect(info.usage.outputTokens == 35)
     }
 
+    @Test("Updates Pi conversation info from appended lines without losing prior totals")
+    func updatesConversationInfoIncrementally() async throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.url) }
+        let parser = ConversationParser()
+        _ = await parser.parseFullConversation(
+            sessionId: fixture.sessionId,
+            cwd: "/Users/jack/Documents/GitHub/pi-work",
+            transcriptPath: fixture.url.path
+        )
+
+        let appendedRecords = [
+            #"{"type":"session_info","name":"Updated Pi session"}"#,
+            #"{"type":"message","id":"assistant-3","timestamp":"2026-11-03T07:57:00.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Incremental update"}],"usage":{"input":7,"output":11,"cacheRead":2,"cacheWrite":1}}}"#,
+        ]
+        let handle = try FileHandle(forWritingTo: fixture.url)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data((appendedRecords.joined(separator: "\n") + "\n").utf8))
+        try handle.close()
+
+        let update = await parser.parseIncremental(
+            sessionId: fixture.sessionId,
+            cwd: "/Users/jack/Documents/GitHub/pi-work",
+            transcriptPath: fixture.url.path
+        )
+        #expect(update.newMessages.map(\.id) == ["assistant-3"])
+
+        let info = await parser.parse(
+            sessionId: fixture.sessionId,
+            cwd: "/Users/jack/Documents/GitHub/pi-work",
+            transcriptPath: fixture.url.path
+        )
+        #expect(info.summary == "Updated Pi session")
+        #expect(info.firstUserMessage == "请分析一下当前项目中有哪些代码没提交。")
+        #expect(info.lastMessage == "Incremental update")
+        #expect(info.usage.inputTokens == 127)
+        #expect(info.usage.outputTokens == 46)
+        #expect(info.usage.cacheReadTokens == 82)
+        #expect(info.usage.cacheCreationTokens == 1)
+    }
+
     @Test("Parses Pi messages and completed tools for chat")
     func parsesFullConversation() async throws {
         let fixture = try makeFixture()

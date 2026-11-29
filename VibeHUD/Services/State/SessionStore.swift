@@ -188,7 +188,7 @@ actor SessionStore {
         }
 
         session.pid = event.pid ?? session.pid
-        if let pid = event.pid {
+        if let pid = event.pid, previousSession?.pid != pid {
             let tree = ProcessTreeBuilder.shared.buildTree()
             session.isInTmux = ProcessTreeBuilder.shared.isInTmux(pid: pid, tree: tree)
         }
@@ -261,7 +261,6 @@ actor SessionStore {
         }
 
         sessions[sessionId] = session
-        publishState()
 
         if event.shouldSyncFile || previousSession == nil || previousSession?.transcriptPath != session.transcriptPath {
             scheduleFileSync(sessionId: sessionId, cwd: event.cwd)
@@ -1234,6 +1233,7 @@ actor SessionStore {
             )
 
             await processHookEvent(event)
+            publishState()
             await loadHistoryFromFile(sessionId: recovered.sessionId, cwd: recovered.cwd)
         }
     }
