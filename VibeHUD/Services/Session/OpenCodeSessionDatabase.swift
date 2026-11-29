@@ -117,6 +117,23 @@ enum OpenCodeSessionDatabase {
         return (modified, size)
     }
 
+    /// Builds the indexed manifest query. Correlated aggregates preserve message ordering
+    /// through the session index and avoid SQLite's temporary GROUP BY / ORDER BY B-trees.
+    nonisolated static func manifestQuery(
+        partTracksUpdates: Bool, messageTracksUpdates: Bool
+    ) -> String {
+        let changeColumn = partTracksUpdates ? "time_updated" : "time_created"
+        let messageChangeColumn = messageTracksUpdates ? "m.time_updated" : "m.time_created"
+        return """
+            SELECT m.id, m.time_created, \(messageChangeColumn),
+                   (SELECT COUNT(p.id) FROM part p WHERE p.message_id = m.id),
+                   COALESCE((SELECT MAX(p.\(changeColumn)) FROM part p WHERE p.message_id = m.id), 0)
+            FROM message m
+            WHERE m.session_id = ?
+            ORDER BY m.time_created, m.id
+            """
+    }
+
     /// Read only the message identities and part counters for a session.
     ///
     /// This never touches the `part.data` / `message.data` columns, so it stays cheap even when the
@@ -177,17 +194,11 @@ enum OpenCodeSessionDatabase {
         // re-read, so streamed in-place writes are covered either way).
         let partTracksUpdates = try columnExists("part", column: "time_updated", in: connection)
         let messageTracksUpdates = try columnExists("message", column: "time_updated", in: connection)
-        let changeColumn = partTracksUpdates ? "p.time_updated" : "p.time_created"
-        let messageChangeColumn = messageTracksUpdates ? "m.time_updated" : "m.time_created"
         let query = try prepare(
-            """
-            SELECT m.id, m.time_created, \(messageChangeColumn), COUNT(p.id), COALESCE(MAX(\(changeColumn)), 0)
-            FROM message m
-            LEFT JOIN part p ON p.message_id = m.id
-            WHERE m.session_id = ?
-            GROUP BY m.id
-            ORDER BY m.time_created, m.id
-            """,
+            OpenCodeSessionDatabase.manifestQuery(
+                partTracksUpdates: partTracksUpdates,
+                messageTracksUpdates: messageTracksUpdates
+            ),
             sessionId: sessionId,
             in: connection
         )

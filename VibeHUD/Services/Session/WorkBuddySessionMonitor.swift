@@ -60,6 +60,7 @@ final class WorkBuddySessionMonitor: @unchecked Sendable {
     private var timer: DispatchSourceTimer?
     private var trackedSessions: [String: WorkBuddySessionRecord] = [:]
     private var transcriptStates: [String: WorkBuddyTranscriptState] = [:]
+    private var transcriptTokens: [String: WorkBuddyTranscriptToken] = [:]
     private var eventHandler: HookEventHandler?
 
     private init() {}
@@ -103,7 +104,25 @@ final class WorkBuddySessionMonitor: @unchecked Sendable {
 
         for session in sessions {
             let transcript = WorkBuddyPaths.transcriptFile(sessionId: session.sessionId, cwd: session.cwd)
-            let state = transcript.flatMap { WorkBuddyTranscriptState.read(at: $0) }
+            let state: WorkBuddyTranscriptState?
+            if let transcript {
+                switch WorkBuddyTranscriptState.readIfChanged(
+                    at: transcript,
+                    since: transcriptTokens[session.sessionId]
+                ) {
+                case .unavailable:
+                    transcriptTokens.removeValue(forKey: session.sessionId)
+                    state = nil
+                case .unchanged:
+                    state = transcriptStates[session.sessionId]
+                case .changed(let token, let updatedState):
+                    transcriptTokens[session.sessionId] = token
+                    state = updatedState
+                }
+            } else {
+                transcriptTokens.removeValue(forKey: session.sessionId)
+                state = nil
+            }
             if started.contains(session.sessionId) || (state != nil && transcriptStates[session.sessionId] != state) {
                 eventHandler?(Self.hookEvent(
                     for: session,
@@ -119,6 +138,7 @@ final class WorkBuddySessionMonitor: @unchecked Sendable {
                 eventHandler?(Self.hookEvent(for: session, status: "ended"))
             }
             transcriptStates.removeValue(forKey: sessionId)
+            transcriptTokens.removeValue(forKey: sessionId)
         }
 
         trackedSessions = nextSessions
@@ -130,6 +150,7 @@ final class WorkBuddySessionMonitor: @unchecked Sendable {
         }
         trackedSessions.removeAll()
         transcriptStates.removeAll()
+        transcriptTokens.removeAll()
     }
 
     nonisolated private static func hookEvent(

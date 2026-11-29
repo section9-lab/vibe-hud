@@ -1,10 +1,43 @@
 import Foundation
 
+struct WorkBuddyTranscriptToken: Equatable, Sendable {
+    let path: String
+    let modifiedAt: Date
+    let size: Int
+}
+
+enum WorkBuddyTranscriptReadResult: Equatable, Sendable {
+    case unavailable
+    case unchanged
+    case changed(token: WorkBuddyTranscriptToken, state: WorkBuddyTranscriptState?)
+}
+
 /// Recovery evidence from the user session's own transcript (never subagent files).
 /// A completed tool is not a completed turn: generation or a background task may continue.
 struct WorkBuddyTranscriptState: Equatable, Sendable {
     let status: String
     let timestamp: TimeInterval
+
+    nonisolated static func readIfChanged(
+        at url: URL, since previousToken: WorkBuddyTranscriptToken?
+    ) -> WorkBuddyTranscriptReadResult {
+        guard let token = fileToken(at: url) else { return .unavailable }
+        guard token != previousToken else { return .unchanged }
+        return .changed(token: token, state: read(at: url))
+    }
+
+    nonisolated static func fileToken(at url: URL) -> WorkBuddyTranscriptToken? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let modifiedAt = attributes[.modificationDate] as? Date,
+              let size = attributes[.size] as? Int else {
+            return nil
+        }
+        return WorkBuddyTranscriptToken(
+            path: url.standardizedFileURL.path,
+            modifiedAt: modifiedAt,
+            size: size
+        )
+    }
 
     nonisolated static func read(at url: URL) -> Self? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }

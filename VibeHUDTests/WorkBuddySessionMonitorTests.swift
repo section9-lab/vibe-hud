@@ -4,6 +4,41 @@ import Testing
 
 @Suite("WorkBuddy session monitoring")
 struct WorkBuddySessionMonitorTests {
+    @Test("Skips unchanged transcript reads and refreshes after appended data")
+    func skipsUnchangedTranscriptReads() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let transcript = directory.appendingPathComponent("session.jsonl")
+        try #"{"type":"message","role":"assistant","status":"completed","timestamp":1000,"message":{"usage":{}}}"#.write(
+            to: transcript, atomically: true, encoding: .utf8
+        )
+
+        guard case .changed(let initialToken, let initialState) =
+            WorkBuddyTranscriptState.readIfChanged(at: transcript, since: nil) else {
+            Issue.record("Expected the first transcript read to return changed state")
+            return
+        }
+        #expect(initialState?.status == "waiting_for_input")
+        #expect(WorkBuddyTranscriptState.readIfChanged(at: transcript, since: initialToken) == .unchanged)
+
+        let update = "\n" + #"{"type":"function_call","timestamp":2000}"#
+        let handle = try FileHandle(forWritingTo: transcript)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(update.utf8))
+        try handle.close()
+
+        guard case .changed(let updatedToken, let updatedState) =
+            WorkBuddyTranscriptState.readIfChanged(at: transcript, since: initialToken) else {
+            Issue.record("Expected appended transcript data to invalidate the cached token")
+            return
+        }
+        #expect(updatedToken != initialToken)
+        #expect(updatedState?.status == "processing")
+    }
+
     @Test("Restores both live WorkBuddy sessions while ignoring prewarm workers")
     func readsLiveSessions() throws {
         let directory = FileManager.default.temporaryDirectory

@@ -164,6 +164,40 @@ struct OpenCodeConversationTests {
         #expect(!update.hasStateChanges)
     }
 
+    @Test("Uses indexes instead of temporary B-trees for the session manifest")
+    func manifestAvoidsTemporaryBtrees() throws {
+        let fixture = try makeFixture()
+        defer { sqlite3_close(fixture.connection); try? FileManager.default.removeItem(at: fixture.root) }
+
+        let query = "EXPLAIN QUERY PLAN " + OpenCodeSessionDatabase.manifestQuery(
+            partTracksUpdates: true,
+            messageTracksUpdates: true
+        )
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(fixture.connection, query, -1, &statement, nil) == SQLITE_OK,
+              let statement else {
+            throw FixtureError.database
+        }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_bind_text(statement, 1, "session", -1, nil) == SQLITE_OK else {
+            throw FixtureError.database
+        }
+
+        var details: [String] = []
+        while true {
+            let result = sqlite3_step(statement)
+            if result == SQLITE_DONE { break }
+            guard result == SQLITE_ROW, let detail = sqlite3_column_text(statement, 3) else {
+                throw FixtureError.database
+            }
+            details.append(String(cString: detail))
+        }
+
+        #expect(details.contains { $0.contains("message_session_time_created_id_idx") })
+        #expect(details.filter { $0.contains("part_message_id_id_idx") }.count == 2)
+        #expect(!details.contains { $0.contains("TEMP B-TREE") })
+    }
+
     @Test("Keeps sessions isolated and never creates a missing database")
     func isolatesSessions() throws {
         let fixture = try makeFixture()
@@ -224,6 +258,8 @@ struct OpenCodeConversationTests {
         CREATE TABLE session (id TEXT PRIMARY KEY, title TEXT);
         CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
         CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
+        CREATE INDEX message_session_time_created_id_idx ON message(session_id, time_created, id);
+        CREATE INDEX part_message_id_id_idx ON part(message_id, id);
         INSERT INTO session VALUES ('session', 'SQLite session'), ('other', 'Other session');
         INSERT INTO message VALUES ('assistant', 'session', 2000, 2000, '{"role":"assistant","tokens":{"input":20,"output":5,"cache":{"read":3}}}');
         INSERT INTO message VALUES ('user', 'session', 1000, 1000, '{"role":"user"}');
