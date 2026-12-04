@@ -536,13 +536,7 @@ struct MenuToggleRow: View {
 
                 Spacer()
 
-                Circle()
-                    .fill(isOn ? TerminalColors.green : Color.white.opacity(0.3))
-                    .frame(width: 6, height: 6)
-
-                Text(isOn ? "On" : "Off")
-                    .font(.system(size: 11))
-                    .foregroundColor(.white.opacity(0.4))
+                MenuSwitch(isOn: isOn)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -553,6 +547,7 @@ struct MenuToggleRow: View {
         }
         .buttonStyle(.plain)
         .contentShape(Rectangle())
+        .accessibilityValue(isOn ? "On" : "Off")
         .padding(.leading, isNested ? 16 : 0)
         .onHover { isHovered = $0 }
     }
