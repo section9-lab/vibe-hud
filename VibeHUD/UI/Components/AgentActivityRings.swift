@@ -3,17 +3,26 @@ import SwiftUI
 struct AgentActivityRings: View {
     let summary: AgentActivitySummary
     let size: CGFloat
+    /// The rings live in the collapsed header, so their animation renders even while the panel is
+    /// closed. 20 fps only pays off while the user is looking at the open panel; collapsed we use 12.
+    let isExpanded: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The rings are a 26pt decoration pinned to the always-visible notch header, so every
     /// extra frame costs a full SwiftUI view-graph render plus a WindowServer composite.
     /// 20 fps still reads as smooth rotation for a slow 2.6s spin and cuts render work by 3x.
-    static let animationInterval: TimeInterval = 1.0 / 20
+    static let expandedAnimationInterval: TimeInterval = 1.0 / 20
+    static let collapsedAnimationInterval: TimeInterval = 1.0 / 12
 
-    init(summary: AgentActivitySummary, size: CGFloat = 26) {
+    init(summary: AgentActivitySummary, size: CGFloat = 26, isExpanded: Bool = false) {
         self.summary = summary
         self.size = size
+        self.isExpanded = isExpanded
+    }
+
+    private var animationInterval: TimeInterval {
+        isExpanded ? Self.expandedAnimationInterval : Self.collapsedAnimationInterval
     }
 
     private var isAnimating: Bool {
@@ -24,7 +33,7 @@ struct AgentActivityRings: View {
         ZStack {
             TimelineView(
                 .animation(
-                    minimumInterval: Self.animationInterval,
+                    minimumInterval: animationInterval,
                     paused: !isAnimating
                 )
             ) { timeline in

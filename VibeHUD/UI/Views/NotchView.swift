@@ -264,7 +264,11 @@ struct NotchView: View {
             // Left side - agent activity + optional permission indicator
             if showClosedActivity {
                 HStack(spacing: 4) {
-                    AgentActivityRings(summary: agentActivitySummary, size: 26)
+                    AgentActivityRings(
+                        summary: agentActivitySummary,
+                        size: 26,
+                        isExpanded: viewModel.status == .opened
+                    )
                         .matchedGeometryEffect(id: "agent-activity", in: activityNamespace, isSource: showClosedActivity)
 
                     // Permission indicator only (amber) - waiting for input shows checkmark on right
