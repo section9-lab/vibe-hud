@@ -132,18 +132,18 @@ struct AgentActivityRingsTests {
         #expect(first.rings.compactMap(\.source) == [.claude, .codex, .workbuddy])
     }
 
-    @Test("Maps agents to the requested logo tint families")
-    func mapsAgentTints() {
-        #expect(SessionSource.claude.activityTint == .claudeOrange)
-        #expect(SessionSource.codex.activityTint == .white)
-        #expect(SessionSource.cursor.activityTint == .gray)
-        #expect(SessionSource.pi.activityTint == .gray)
-        #expect(SessionSource.opencode.activityTint == .gray)
-        #expect(SessionSource.workbuddy.activityTint == .workBuddyGreen)
-        #expect(AgentActivityTint.claudeOrange.rgb == 0xD97757)
-        #expect(AgentActivityTint.white.rgb == 0xFFFFFF)
-        #expect(AgentActivityTint.gray.rgb == 0x8E8E93)
-        #expect(AgentActivityTint.workBuddyGreen.rgb == 0x0EC8A9)
+    @Test("Gives every agent a distinct brand preset")
+    func mapsAgentRingColors() {
+        #expect(SessionSource.claude.defaultRingColor == .claudeOrange)
+        #expect(SessionSource.codex.defaultRingColor == .codexBlue)
+        #expect(SessionSource.cursor.defaultRingColor == .cursorPurple)
+        #expect(SessionSource.pi.defaultRingColor == .piMint)
+        #expect(SessionSource.opencode.defaultRingColor == .opencodeWhite)
+        #expect(SessionSource.workbuddy.defaultRingColor == .workBuddyTeal)
+        #expect(AgentRingColor.claudeOrange.rgb == 0xD97757)
+        #expect(AgentRingColor.codexBlue.rgb == 0x7A9DFF)
+        #expect(AgentRingColor.opencodeWhite.rgb == 0xFFFFFF)
+        #expect(Set(SessionSource.allCases.map(\.defaultRingColor)).count == SessionSource.allCases.count)
     }
 
     @Test("Renders as a compact notch component")

@@ -20,6 +20,7 @@ struct NotchView: View {
     @StateObject private var sessionMonitor = ClaudeSessionMonitor()
     @StateObject private var activityCoordinator = NotchActivityCoordinator.shared
     @ObservedObject private var updateManager = UpdateManager.shared
+    @ObservedObject private var ringColors = AgentRingColorStore.shared
     @State private var previousPendingIds: Set<String> = []
     @State private var previousWaitingForInputIds: Set<String> = []
     @State private var waitingForInputTimestamps: [String: Date] = [:]  // sessionId -> when it entered waitingForInput
@@ -61,7 +62,7 @@ struct NotchView: View {
     }
 
     private var agentActivitySummary: AgentActivitySummary {
-        AgentActivitySummary(sessions: sessionMonitor.instances)
+        AgentActivitySummary(sessions: sessionMonitor.instances, colors: ringColors.colors)
     }
 
     /// Whether any session has a pending permission request

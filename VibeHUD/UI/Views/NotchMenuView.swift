@@ -26,9 +26,12 @@ struct NotchMenuView: View {
     @ObservedObject private var screenSelector = ScreenSelector.shared
     @ObservedObject private var soundSelector = SoundSelector.shared
     @ObservedObject private var analytics = AppAnalytics.shared
+    @ObservedObject private var ringColors = AgentRingColorStore.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hookStates: [HookAgent: Bool] = [:]
     @State private var isHooksExpanded: Bool = false
     @State private var launchAtLogin: Bool = false
+    @State private var colorEditingSource: SessionSource?
 
     var body: some View {
         // ScrollView so the menu gracefully scrolls when content exceeds the
@@ -75,6 +78,9 @@ struct NotchMenuView: View {
                 }
 
                 Button {
+                    if isHooksExpanded {
+                        colorEditingSource = nil
+                    }
                     isHooksExpanded.toggle()
                     viewModel.hookListExpanded = isHooksExpanded
                 } label: {
@@ -104,24 +110,12 @@ struct NotchMenuView: View {
                 .buttonStyle(.plain)
 
                 if isHooksExpanded {
-                    MenuToggleRow(source: .claude, label: "Claude", isOn: hookState(for: .claude), isNested: true) {
-                        toggleHook(.claude)
-                    }
-                    MenuToggleRow(source: .codex, label: "Codex", isOn: hookState(for: .codex), isNested: true) {
-                        toggleHook(.codex)
-                    }
-                    MenuToggleRow(source: .cursor, label: "Cursor", isOn: hookState(for: .cursor), isNested: true) {
-                        toggleHook(.cursor)
-                    }
-                    MenuToggleRow(source: .pi, label: "Pi", isOn: hookState(for: .pi), isNested: true) {
-                        toggleHook(.pi)
-                    }
-                    MenuToggleRow(source: .opencode, label: "OpenCode", isOn: hookState(for: .openCode), isNested: true) {
-                        toggleHook(.openCode)
-                    }
-                    MenuToggleRow(source: .workbuddy, label: "WorkBuddy", isOn: hookState(for: .workBuddy), isNested: true) {
-                        toggleHook(.workBuddy)
-                    }
+                    agentHookRow(.claude, label: "Claude", hook: .claude)
+                    agentHookRow(.codex, label: "Codex", hook: .codex)
+                    agentHookRow(.cursor, label: "Cursor", hook: .cursor)
+                    agentHookRow(.pi, label: "Pi", hook: .pi)
+                    agentHookRow(.opencode, label: "OpenCode", hook: .openCode)
+                    agentHookRow(.workbuddy, label: "WorkBuddy", hook: .workBuddy)
                 }
 
                 Divider()
@@ -202,6 +196,34 @@ struct NotchMenuView: View {
 
     private func hookState(for agent: HookAgent) -> Bool {
         hookStates[agent, default: false]
+    }
+
+    @ViewBuilder
+    private func agentHookRow(_ source: SessionSource, label: String, hook: HookAgent) -> some View {
+        MenuToggleRow(
+            source: source,
+            label: label,
+            isOn: hookState(for: hook),
+            isNested: true,
+            ringColor: ringColors.color(for: source),
+            isEditingColor: colorEditingSource == source,
+            onRingColorTap: { toggleColorEditor(for: source) }
+        ) {
+            toggleHook(hook)
+        }
+
+        if colorEditingSource == source {
+            AgentRingColorPicker(source: source, store: ringColors) {
+                colorEditingSource = nil
+            }
+            .transition(.opacity.combined(with: .move(edge: .top)))
+        }
+    }
+
+    private func toggleColorEditor(for source: SessionSource) {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+            colorEditingSource = colorEditingSource == source ? nil : source
+        }
     }
 
     private func toggleHook(_ agent: HookAgent) {
@@ -483,6 +505,9 @@ struct MenuToggleRow: View {
     let label: String
     let isOn: Bool
     let isNested: Bool
+    let ringColor: AgentRingColor?
+    let isEditingColor: Bool
+    let onRingColorTap: (() -> Void)?
     let action: () -> Void
 
     @State private var isHovered = false
@@ -499,6 +524,9 @@ struct MenuToggleRow: View {
         self.label = label
         self.isOn = isOn
         self.isNested = isNested
+        self.ringColor = nil
+        self.isEditingColor = false
+        self.onRingColorTap = nil
         self.action = action
     }
 
@@ -507,6 +535,9 @@ struct MenuToggleRow: View {
         label: String,
         isOn: Bool,
         isNested: Bool = false,
+        ringColor: AgentRingColor? = nil,
+        isEditingColor: Bool = false,
+        onRingColorTap: (() -> Void)? = nil,
         action: @escaping () -> Void
     ) {
         self.icon = nil
@@ -514,40 +545,62 @@ struct MenuToggleRow: View {
         self.label = label
         self.isOn = isOn
         self.isNested = isNested
+        self.ringColor = ringColor
+        self.isEditingColor = isEditingColor
+        self.onRingColorTap = onRingColorTap
         self.action = action
     }
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                if let source {
-                    AgentBrandIcon(source: source, style: .monochrome, size: 14)
-                        .frame(width: 16)
-                } else if let icon {
-                    Image(systemName: icon)
-                        .font(.system(size: 12))
+        // Separate sibling buttons rather than one row Button with controls inside:
+        // tapping the swatch must never toggle the hook. The switch is a second
+        // button with the same action, hidden from VoiceOver and keyboard focus.
+        HStack(spacing: 8) {
+            Button(action: action) {
+                HStack(spacing: 10) {
+                    if let source {
+                        AgentBrandIcon(source: source, style: .monochrome, size: 14)
+                            .frame(width: 16)
+                    } else if let icon {
+                        Image(systemName: icon)
+                            .font(.system(size: 12))
+                            .foregroundColor(textColor)
+                            .frame(width: 16)
+                    }
+
+                    Text(label)
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundColor(textColor)
-                        .frame(width: 16)
+
+                    Spacer(minLength: 0)
                 }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityValue(isOn ? "On" : "Off")
 
-                Text(label)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(textColor)
+            if let ringColor, let onRingColorTap {
+                AgentColorSwatchButton(
+                    color: ringColor,
+                    isEditing: isEditingColor,
+                    action: onRingColorTap
+                )
+            }
 
-                Spacer()
-
+            Button(action: action) {
                 MenuSwitch(isOn: isOn)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(isHovered ? Color.white.opacity(0.08) : Color.clear)
-            )
+            .buttonStyle(.plain)
+            .focusable(false)
+            .accessibilityHidden(true)
         }
-        .buttonStyle(.plain)
-        .contentShape(Rectangle())
-        .accessibilityValue(isOn ? "On" : "Off")
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 8)
+                .fill(isHovered ? Color.white.opacity(0.08) : Color.clear)
+        )
         .padding(.leading, isNested ? 16 : 0)
         .onHover { isHovered = $0 }
     }

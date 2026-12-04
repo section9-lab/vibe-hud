@@ -1,35 +1,6 @@
 import Foundation
 
-enum AgentActivityTint: Equatable, Sendable {
-    case claudeOrange
-    case white
-    case gray
-    case workBuddyGreen
-
-    var rgb: UInt32 {
-        switch self {
-        case .claudeOrange: 0xD97757
-        case .white: 0xFFFFFF
-        case .gray: 0x8E8E93
-        case .workBuddyGreen: 0x0EC8A9
-        }
-    }
-}
-
 extension SessionSource {
-    var activityTint: AgentActivityTint {
-        switch self {
-        case .claude:
-            .claudeOrange
-        case .codex:
-            .white
-        case .cursor, .pi, .opencode:
-            .gray
-        case .workbuddy:
-            .workBuddyGreen
-        }
-    }
-
     fileprivate var activityRingOrder: Int {
         switch self {
         case .claude: 0
@@ -47,6 +18,8 @@ struct AgentActivitySummary: Equatable {
         let source: SessionSource?
         let isActive: Bool
         let lastActivity: Date?
+        /// Ring colour resolved when the summary was built; nil for the empty slots.
+        let color: AgentRingColor?
 
         var hasGap: Bool {
             isActive
@@ -57,7 +30,7 @@ struct AgentActivitySummary: Equatable {
     let activeSources: [SessionSource]
     let rings: [Ring]
 
-    init(sessions: [SessionState]) {
+    init(sessions: [SessionState], colors: [SessionSource: AgentRingColor] = [:]) {
         let groupedSessions = Dictionary(grouping: sessions, by: \.source)
         let activeSessions = sessions.filter(\.phase.isActive)
 
@@ -67,7 +40,8 @@ struct AgentActivitySummary: Equatable {
             return Ring(
                 source: source,
                 isActive: !activeSourceSessions.isEmpty,
-                lastActivity: relevantSessions.map(\.lastActivity).max()
+                lastActivity: relevantSessions.map(\.lastActivity).max(),
+                color: colors[source] ?? source.defaultRingColor
             )
         }
         .sorted { lhs, rhs in
@@ -91,7 +65,7 @@ struct AgentActivitySummary: Equatable {
 
         rings.append(
             contentsOf: repeatElement(
-                Ring(source: nil, isActive: false, lastActivity: nil),
+                Ring(source: nil, isActive: false, lastActivity: nil, color: nil),
                 count: 3 - rings.count
             )
         )

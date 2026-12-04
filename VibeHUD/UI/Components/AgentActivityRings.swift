@@ -149,7 +149,7 @@ private struct AgentActivityRing: View {
     }
 
     private var ringColor: Color {
-        ring.source?.activityTint.color ?? .white
+        (ring.color ?? ring.source?.defaultRingColor)?.color ?? .white
     }
 
     private var rotation: Angle {
@@ -206,14 +206,4 @@ struct AgentActivityRingMotion: Equatable {
 private struct AgentActivityRingMotionKey: Equatable {
     let source: SessionSource?
     let isAnimating: Bool
-}
-
-private extension AgentActivityTint {
-    var color: Color {
-        Color(
-            red: Double((rgb >> 16) & 0xFF) / 255,
-            green: Double((rgb >> 8) & 0xFF) / 255,
-            blue: Double(rgb & 0xFF) / 255
-        )
-    }
 }

@@ -155,6 +155,7 @@ struct InstanceRow: View {
     let onApprove: () -> Void
     let onReject: () -> Void
 
+    @ObservedObject private var ringColors = AgentRingColorStore.shared
     @State private var isHovered = false
     @State private var isYabaiAvailable = false
 
@@ -350,20 +351,7 @@ struct InstanceRow: View {
     }
 
     private var sourceAccentColor: Color {
-        switch session.source {
-        case .claude:
-            Color(red: 0.85, green: 0.47, blue: 0.34)
-        case .codex:
-            Color(red: 122 / 255, green: 157 / 255, blue: 1.0)
-        case .cursor:
-            .purple
-        case .pi:
-            .mint
-        case .opencode:
-            .white
-        case .workbuddy:
-            Color(red: 14 / 255, green: 200 / 255, blue: 169 / 255)
-        }
+        ringColors.color(for: session.source).color
     }
 
 }

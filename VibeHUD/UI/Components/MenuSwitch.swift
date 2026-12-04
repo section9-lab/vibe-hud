@@ -15,8 +15,8 @@ struct MenuSwitch: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private static let width: CGFloat = 32
-    private static let height: CGFloat = 16
+    static let width: CGFloat = 32
+    static let height: CGFloat = 16
     private static let inset: CGFloat = 2
 
     private var knobSize: CGFloat { Self.height - Self.inset * 2 }
