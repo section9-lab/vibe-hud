@@ -16,7 +16,7 @@ enum AgentRingColor: String, CaseIterable, Identifiable, Sendable {
     case cursorPurple
     case piMint
     case opencodeWhite
-    case workBuddyTeal
+    case workBuddyGreen
     case coralRed
     case amber
     case pink
@@ -31,7 +31,7 @@ enum AgentRingColor: String, CaseIterable, Identifiable, Sendable {
         case .cursorPurple: "Cursor purple"
         case .piMint: "Pi mint"
         case .opencodeWhite: "OpenCode white"
-        case .workBuddyTeal: "WorkBuddy teal"
+        case .workBuddyGreen: "WorkBuddy green"
         case .coralRed: "Coral red"
         case .amber: "Amber"
         case .pink: "Pink"
@@ -46,7 +46,7 @@ enum AgentRingColor: String, CaseIterable, Identifiable, Sendable {
         case .cursorPurple: 0xA78BFA
         case .piMint: 0x5EEAD4
         case .opencodeWhite: 0xFFFFFF
-        case .workBuddyTeal: 0x0EC8A9
+        case .workBuddyGreen: 0x22C55E
         case .coralRed: 0xE5484D
         case .amber: 0xE8B84B
         case .pink: 0xE36BA4
@@ -73,7 +73,7 @@ extension SessionSource {
         case .cursor: .cursorPurple
         case .pi: .piMint
         case .opencode: .opencodeWhite
-        case .workbuddy: .workBuddyTeal
+        case .workbuddy: .workBuddyGreen
         }
     }
 }

@@ -139,7 +139,7 @@ struct AgentActivityRingsTests {
         #expect(SessionSource.cursor.defaultRingColor == .cursorPurple)
         #expect(SessionSource.pi.defaultRingColor == .piMint)
         #expect(SessionSource.opencode.defaultRingColor == .opencodeWhite)
-        #expect(SessionSource.workbuddy.defaultRingColor == .workBuddyTeal)
+        #expect(SessionSource.workbuddy.defaultRingColor == .workBuddyGreen)
         #expect(AgentRingColor.claudeOrange.rgb == 0xD97757)
         #expect(AgentRingColor.codexBlue.rgb == 0x7A9DFF)
         #expect(AgentRingColor.opencodeWhite.rgb == 0xFFFFFF)
