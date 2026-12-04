@@ -7,7 +7,7 @@
 
 import SwiftUI
 
-/// A 32×18 capsule switch. `MenuToggleRow` keeps the whole row as the hit target, so this
+/// A 32×16 capsule switch. `MenuToggleRow` keeps the whole row as the hit target, so this
 /// view is purely visual: it animates the knob between states and stays out of the
 /// accessibility tree (the row carries the on/off value).
 struct MenuSwitch: View {
@@ -16,7 +16,7 @@ struct MenuSwitch: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let width: CGFloat = 32
-    private static let height: CGFloat = 18
+    private static let height: CGFloat = 16
     private static let inset: CGFloat = 2
 
     private var knobSize: CGFloat { Self.height - Self.inset * 2 }
