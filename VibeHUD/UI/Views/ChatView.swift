@@ -5,7 +5,6 @@
 //  Redesigned chat interface with clean visual hierarchy
 //
 
-import Combine
 import SwiftUI
 
 struct ChatView: View {
@@ -514,8 +513,9 @@ struct ProcessingIndicatorView: View {
     private let color = Color(red: 0.85, green: 0.47, blue: 0.34) // Claude orange
     private let baseText: String
 
-    @State private var dotCount: Int = 1
-    private let timer = Timer.publish(every: 0.4, on: .main, in: .common).autoconnect()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let dotInterval: TimeInterval = 0.4
 
     /// Use a turnId to select text consistently per user turn
     init(turnId: String = "") {
@@ -524,24 +524,31 @@ struct ProcessingIndicatorView: View {
         baseText = baseTexts[index]
     }
 
-    private var dots: String {
-        String(repeating: ".", count: dotCount)
-    }
-
     var body: some View {
         HStack(alignment: .center, spacing: 6) {
             ProcessingSpinner()
                 .frame(width: 6)
 
-            Text(baseText + dots)
-                .font(.system(size: 13))
-                .foregroundColor(color)
+            if reduceMotion {
+                label(dotCount: 3)
+            } else {
+                TimelineView(.animation(minimumInterval: Self.dotInterval, paused: reduceMotion)) { context in
+                    label(dotCount: Self.dotCount(at: context.date))
+                }
+            }
 
             Spacer()
         }
-        .onReceive(timer) { _ in
-            dotCount = (dotCount % 3) + 1
-        }
+    }
+
+    private func label(dotCount: Int) -> some View {
+        Text(baseText + String(repeating: ".", count: dotCount))
+            .font(.system(size: 13))
+            .foregroundColor(color)
+    }
+
+    private static func dotCount(at date: Date) -> Int {
+        Int(date.timeIntervalSinceReferenceDate / dotInterval) % 3 + 1
     }
 }
 
